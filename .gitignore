@@ -10,3 +10,4 @@ result-*
 
 # Local agent worktrees (not .claude itself — agent/skill definitions belong in git)
 .claude/worktrees
+.svelte-check
