@@ -124,7 +124,7 @@ mod day_anchor_tests {
 
     #[test]
     fn parsed_feed_orders_across_midnight() {
-        use crate::models::{Arrival, StopData};
+        use crate::models::StopData;
         use std::collections::HashMap;
         use std::rc::Rc;
 
@@ -158,12 +158,14 @@ mod day_anchor_tests {
 
         let times: Vec<i64> = stop.arrivals["bus"]["23"]
             .iter()
-            .map(|arrival| match arrival {
-                Arrival::RegularEntry(time) | Arrival::LowEntry(time) => *time,
-            })
+            .map(|arrival| arrival.time)
             .collect();
         assert_eq!(times, vec![NOW_MS + 180_000, NOW_MS + 900_000]);
-        assert!(matches!(stop.arrivals["bus"]["23"][1], Arrival::LowEntry(_)));
+        assert!(!stop.arrivals["bus"]["23"][0].low_entry);
+        assert!(stop.arrivals["bus"]["23"][1].low_entry);
+        // scheduled and destination ride along for the trip page
+        assert_eq!(stop.arrivals["bus"]["23"][0].scheduled, NOW_MS + 180_000);
+        assert_eq!(&*stop.arrivals["bus"]["23"][0].destination, "a");
     }
 }
 
@@ -246,7 +248,9 @@ pub fn extract_arrival_data(
     let mut route_number = None;
     let mut route_type = None;
     let mut expected_time = None;
-    let mut arrival_type = None;
+    let mut scheduled_time = None;
+    let mut destination = None;
+    let mut arrival = None;
 
     for (col, i) in memchr_iter(b',', arrival_line)
         .chain(std::iter::once(arrival_line.len()))
@@ -269,14 +273,27 @@ pub fn extract_arrival_data(
                     ),
                 );
             }
+            3 => {
+                scheduled_time = Some(
+                    anchor.to_epoch_ms(
+                        current
+                            .parse::<u32>()
+                            .map_err(|_| ParsingUpstreamError::Utf8)?,
+                    ),
+                );
+            }
+            4 => {
+                destination = Some(current);
+            }
             6 => {
-                let expected_time = expected_time.ok_or(ParsingUpstreamError::Error(
-                    String::from("incorrect arrival time"),
-                ))?;
-                arrival_type = Some(if current == "Z" {
-                    Arrival::LowEntry(expected_time)
-                } else {
-                    Arrival::RegularEntry(expected_time)
+                let time = expected_time.ok_or(ParsingUpstreamError::Error(String::from(
+                    "incorrect arrival time",
+                )))?;
+                arrival = Some(Arrival {
+                    time,
+                    scheduled: scheduled_time.unwrap_or(time),
+                    low_entry: current == "Z",
+                    destination: Rc::from(destination.unwrap_or("")),
                 });
                 break; // early exit after the last needed column
             }
@@ -296,7 +313,7 @@ pub fn extract_arrival_data(
                 "invalid arrival data2",
             )))?
             .to_string(),
-        arrivals: arrival_type.ok_or(ParsingUpstreamError::Error(String::from(
+        arrivals: arrival.ok_or(ParsingUpstreamError::Error(String::from(
             "invalid arrival data3",
         )))?,
     })

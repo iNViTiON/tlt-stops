@@ -2,11 +2,17 @@ mod caches;
 mod models;
 mod services;
 mod str_utils;
+mod timetable;
+mod trip;
+#[cfg(test)]
+mod timetable_fixtures;
 
 use crate::caches::*;
 use crate::models::*;
 use crate::services::*;
 use crate::str_utils::splits_commas;
+use crate::timetable::base_number;
+use crate::trip::{Classified, Phase, Row, StopKind, TripResponse, TripStop};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -27,6 +33,7 @@ use worker::*;
         get_directions_by_route_type_number,
         get_stops_by_route_type_number_direction,
         get_stop_arrivals,
+        get_trip,
     ),
     components(schemas(
         HealthStatus,
@@ -34,7 +41,12 @@ use worker::*;
         PostArrivalsResponse,
         StopArrivals,
         StopArrival,
-        Arrival
+        Arrival,
+        TripResponse,
+        TripStop,
+        Classified,
+        StopKind,
+        Phase
     ))
 )]
 struct ApiDoc;
@@ -100,6 +112,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             get_stops_by_route_type_number_direction,
         )
         .get_async("/api/arrivals", get_stop_arrivals)
+        .get_async("/api/trip", get_trip)
         .run(req, env)
         .await
 }
@@ -377,13 +390,7 @@ async fn get_stop_arrivals(req: Request, _ctx: RouteContext<()>) -> Result<Respo
         })
         .collect::<HashSet<String>>()
         .into_iter()
-        .fold(String::new(), |mut acc, id| {
-            if !acc.is_empty() {
-                acc.push(',');
-            }
-            acc.push_str(&id);
-            acc
-        });
+        .collect::<Vec<String>>();
     if !missing_caches.is_empty() {
         service.update_stops_arrival_cache(&missing_caches).await?;
         stop_states = stop_states
@@ -416,4 +423,128 @@ async fn get_stop_arrivals(req: Request, _ctx: RouteContext<()>) -> Result<Respo
         .collect::<core::result::Result<Vec<Option<Rc<StopArrivals>>>, ParsingUpstreamError>>()
         .map(|stops| PostArrivalsResponse { stops });
     Response::from_json(&stop_arrivals?)
+}
+
+/// Get a trip with a time at every stop
+///
+/// Resolves the timetable trip a departure belongs to (from its scheduled time
+/// at one stop) and merges live SIRI predictions into it. Stops SIRI has no
+/// prediction for are estimated as timetable plus the closest earlier delay.
+#[utoipa::path(
+    get,
+    path = "/api/trip",
+    params(
+        ("stop" = String, Query, description = "Stop the departure was tapped at (stop id or SIRI id)", example = "11302-1"),
+        ("type" = String, Query, description = "Transport type", example = "tram"),
+        ("route" = String, Query, description = "Route number", example = "T3"),
+        ("at" = i64, Query, description = "Scheduled departure at `stop`, Unix epoch milliseconds (the `scheduled` field of an arrival)", example = 1786000000000i64),
+        ("dir" = Option<String>, Query, description = "Route variant to pin, as returned in the response", example = "a-b"),
+    ),
+    responses(
+        (status = 200, description = "The trip with a time at every stop", body = TripResponse),
+        (status = 400, description = "Missing or invalid parameter"),
+        (status = 404, description = "Unknown stop or no trip departs there at that time"),
+        (status = 500, description = "Internal server error")
+    ),
+    tag = "Trips"
+)]
+async fn get_trip(req: Request, _ctx: RouteContext<()>) -> Result<Response> {
+    let url = req.url()?;
+    let param = |name: &str| {
+        url.query_pairs()
+            .find(|(key, value)| key == name && !value.is_empty())
+            .map(|(_, value)| value.into_owned())
+    };
+    let (Some(stop), Some(route_type), Some(route), Some(at)) =
+        (param("stop"), param("type"), param("route"), param("at"))
+    else {
+        return Response::error("stop, type, route and at query parameters are required", 400);
+    };
+    let Ok(at) = at.parse::<i64>() else {
+        return Response::error("at must be epoch milliseconds", 400);
+    };
+    let dir = param("dir");
+
+    let service = TransportService::get_service();
+    let stop_map = service.get_stop_map().await?;
+    let Some(tapped) = stop_map.get(&stop) else {
+        return Response::error("stop not found", 404);
+    };
+    let index = service.get_timetable().await?;
+    let Some(resolved) = crate::trip::resolve(
+        &index,
+        &tapped.id,
+        &route_type,
+        &route,
+        at,
+        dir.as_deref(),
+    ) else {
+        return Response::error("no trip departs there at that time", 404);
+    };
+    let Some(timetable) = resolved.timetable_ms() else {
+        return Response::error("timetable is incomplete for this trip", 500);
+    };
+
+    let variant = resolved.variant;
+    let stops: Vec<Option<Rc<StopData>>> = variant
+        .stops
+        .iter()
+        .map(|id| stop_map.get(id).cloned())
+        .collect();
+
+    // One path for both pages: reuse the 9 s per-isolate arrivals cache and
+    // fetch only what it lacks (chunked and concurrent inside the service).
+    let arrivals_cache = &Caches::get_cache().stop_arrival;
+    let missing: Vec<String> = stops
+        .iter()
+        .flatten()
+        .filter(|stop| arrivals_cache.get(&stop.siri_id).is_none())
+        .map(|stop| stop.siri_id.clone())
+        .collect();
+    service.update_stops_arrival_cache(&missing).await?;
+
+    let number = base_number(&route);
+    let rows: Vec<Option<Row>> = stops
+        .iter()
+        .zip(&timetable)
+        .map(|(stop, &timetable_ms)| {
+            let arrivals = arrivals_cache.get(&stop.as_ref()?.siri_id)?;
+            let by_number = arrivals.arrivals.get(route_type.as_str())?;
+            crate::trip::pair_row(
+                by_number
+                    .iter()
+                    .filter(|(candidate, _)| candidate.eq_ignore_ascii_case(number))
+                    .flat_map(|(_, arrivals)| arrivals.iter()),
+                &variant.name,
+                timetable_ms,
+            )
+        })
+        .collect();
+    let (phase, states) = crate::trip::classify(&timetable, &rows);
+
+    let stops = variant
+        .stops
+        .iter()
+        .zip(&stops)
+        .zip(timetable.iter().zip(states))
+        .map(|((id, stop), (&timetable, state))| TripStop {
+            id: id.clone(),
+            name: stop
+                .as_ref()
+                .map(|stop| stop.name.to_string())
+                .unwrap_or_else(|| "Can't resolve stop name".to_string()),
+            timetable,
+            state,
+        })
+        .collect();
+
+    Response::from_json(&TripResponse {
+        r#type: variant.route_type.clone(),
+        route: variant.raw_number.clone(),
+        dir: variant.dir.clone(),
+        name: variant.name.clone(),
+        stop_index: resolved.stop_index,
+        phase,
+        stops,
+    })
 }

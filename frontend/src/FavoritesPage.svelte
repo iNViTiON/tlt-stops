@@ -3,6 +3,7 @@
   import { currentTime } from './lib/stores';
   import type { StopArrival, FavoriteStop, RawStopArrival } from './lib/types';
   import { isHiddenRoute, toggleHidden } from './lib/hiddenRoutes';
+  import { calculateNextUpdateDelay } from './lib/polling';
   import StopCard from './StopCard.svelte';
 
   let stops = $state<StopArrival[]>([]);
@@ -11,14 +12,6 @@
   let nextUpdateTimes = $state<{[stopId: string]: number}>({});
 
   const API_BASE = '/api';
-
-  function calculateNextUpdateDelay(firstArrivalMinutes: number): number {
-    if (firstArrivalMinutes > 10) return 60_000;
-    if (firstArrivalMinutes >= 5) return 30_000;
-    if (firstArrivalMinutes >= 3) return 15_000;
-    if (firstArrivalMinutes >= 2) return 10_000;
-    return 5_000;
-  }
 
   function getFirstArrivalTime(stop: StopArrival, stopId: string): number {
     const hidden = hiddenRoutes[stopId] || [];

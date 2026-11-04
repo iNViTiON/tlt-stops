@@ -3,13 +3,12 @@
   import Nav from './Nav.svelte';
   import FavoritesPage from './FavoritesPage.svelte';
   import BrowsePage from './BrowsePage.svelte';
+  import TripPage from './TripPage.svelte';
+  import { go } from './lib/nav';
 
   let currentRoute = $state(window.location.pathname);
 
-  function navigate(path: string) {
-    history.pushState({}, '', path);
-    currentRoute = path;
-  }
+  const navigate = go;
 
   window.addEventListener('popstate', () => {
     currentRoute = window.location.pathname;
@@ -28,6 +27,8 @@
     <FavoritesPage />
   {:else if currentRoute.startsWith('/browse')}
     <BrowsePage />
+  {:else if currentRoute === '/trip'}
+    <TripPage />
   {/if}
 </div>
 

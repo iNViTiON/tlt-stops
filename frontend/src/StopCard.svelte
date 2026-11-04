@@ -3,6 +3,8 @@
   import type { ArrivalEntry, StopArrival } from './lib/types';
   import { hiddenKey, isHiddenRoute } from './lib/hiddenRoutes';
   import { currentTime } from './lib/stores';
+  import { getIcon } from './lib/icons';
+  import { go } from './lib/nav';
 
   export let stop: StopArrival;
   export let hiddenRoutes: string[] = [];
@@ -14,21 +16,20 @@
 
   let showFilters = false;
 
-  function toggleRoute(type: string, route: string) {
-    dispatch('toggleHidden', hiddenKey(type, route));
+  // Plain left click navigates in-app; modified clicks keep the real href so
+  // "open in new tab" and long-press still work.
+  function openTrip(event: MouseEvent, href: string) {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    go(href);
   }
 
-  function getIcon(type: string): string {
-    switch (type) {
-      case 'bus': return '🚌';
-      case 'commercialbus':
-      case 'regionalbus': return '🚍';
-      case 'train': return '🚆';
-      case 'tram': return '🚋';
-      case 'trol':
-      case 'trolleybus': return '🚎';
-      default: return '❓';
-    }
+  function tripHref(route: string, type: string, arrival: ArrivalEntry): string {
+    return `/trip?stop=${encodeURIComponent(stop.id)}&type=${type}&route=${encodeURIComponent(route)}&at=${arrival.scheduled}`;
+  }
+
+  function toggleRoute(type: string, route: string) {
+    dispatch('toggleHidden', hiddenKey(type, route));
   }
 
   // One formatter for the component instead of one per cell per second.
@@ -130,15 +131,16 @@
             <span class="route-icon">{getIcon(row.type)}</span>
             <span class="route-number">{row.route}</span>
             {#each row.slots as arrival, column}
-              <span class="time-cell">
-                {#if arrival}
+              {#if arrival}
+                {@const href = tripHref(row.route, row.type, arrival)}
+                <a class="time-cell tap" {href} onclick={(event) => openTrip(event, href)}>
                   {countdowns[column]}{#if arrival.isLowEntry}♿{/if}
                   <!-- pads cells without the ♿ glyph so columns stay aligned -->
                   <br>{grid.labels[column]}{#if !arrival.isLowEntry}{' '}{/if}
-                {:else}
-                  ———————
-                {/if}
-              </span>
+                </a>
+              {:else}
+                <span class="time-cell">———————</span>
+              {/if}
             {/each}
           </div>
         {/each}
@@ -217,5 +219,14 @@
     font-family: monospace;
     margin-right: -0.12rem;
     padding-right: 0.12rem;
+    /* always present so the tappable cells don't shift the columns */
+    border: 1px solid transparent;
+    border-radius: 6px;
+  }
+
+  .tap {
+    border-color: var(--accent-color);
+    color: inherit;
+    text-decoration: none;
   }
 </style>
