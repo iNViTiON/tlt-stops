@@ -76,7 +76,7 @@
             echo "Backend:   cargo test --target x86_64-unknown-linux-gnu"
             echo "           cargo check      (defaults to wasm32 via .cargo/config.toml)"
             echo "           cargo clippy"
-            echo "Frontend:  bun --cwd frontend run check | run build"
+            echo "Frontend:  bun run --cwd frontend check | build"
             echo "Deploy:    bunx wrangler deploy"
             echo ""
           '';
