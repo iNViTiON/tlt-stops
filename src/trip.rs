@@ -172,21 +172,23 @@ pub struct Row {
 }
 
 /// The SIRI arrival at one trip stop that belongs to this trip: same route,
-/// scheduled within tolerance of the timetable instant, and the closest one.
-/// A matching destination breaks ties between routes sharing a number.
+/// heading to this variant's destination, scheduled within tolerance of the
+/// timetable instant, and the closest one.
+///
+/// The destination must match, not merely win ties: at a loop terminus both
+/// directions share a stop, so the opposite direction's departure a minute
+/// later is within tolerance and would otherwise be paired with this trip.
 pub fn pair_row<'a>(
     arrivals: impl Iterator<Item = &'a Arrival>,
     variant_name: &str,
     timetable_ms: i64,
 ) -> Option<Row> {
     arrivals
-        .filter(|a| (a.scheduled - timetable_ms).abs() <= MATCH_TOLERANCE_MS)
-        .min_by_key(|a| {
-            (
-                !destination_matches(variant_name, &a.destination),
-                (a.scheduled - timetable_ms).abs(),
-            )
+        .filter(|a| {
+            (a.scheduled - timetable_ms).abs() <= MATCH_TOLERANCE_MS
+                && destination_matches(variant_name, &a.destination)
         })
+        .min_by_key(|a| (a.scheduled - timetable_ms).abs())
         .map(|a| Row {
             expected: a.time,
             scheduled: a.scheduled,
@@ -541,7 +543,7 @@ mod tests {
     }
 
     #[test]
-    fn pairs_the_closest_row_and_prefers_a_matching_destination() {
+    fn pairs_the_closest_row_heading_to_this_destination() {
         let arrival = |scheduled: i64, destination: &str| Arrival {
             time: scheduled + 5_000,
             scheduled,
@@ -550,18 +552,26 @@ mod tests {
         };
         let wanted = 1_000_000;
         let rows = [
-            arrival(wanted + 80_000, "Seli"),
-            arrival(wanted + 10_000, "Priisle"),
-            arrival(wanted + 600_000, "Priisle"),
+            arrival(wanted + 80_000, "Maneezi"),
+            arrival(wanted + 10_000, "Maneezi"),
+            arrival(wanted + 600_000, "Maneezi"),
         ];
-        // closest wins when the destinations agree
         let paired = pair_row(rows.iter(), "Priisle - Maneeži", wanted).unwrap();
         assert_eq!(paired.scheduled, wanted + 10_000);
-        // a destination match beats a closer row of another route
-        let rows = [arrival(wanted + 5_000, "Seli"), arrival(wanted + 60_000, "Maneezi")];
-        let paired = pair_row(rows.iter(), "Priisle - Maneeži", wanted).unwrap();
-        assert_eq!(paired.scheduled, wanted + 60_000);
         // nothing within tolerance
         assert!(pair_row(rows.iter(), "Priisle - Maneeži", wanted + 3_600_000).is_none());
+    }
+
+    #[test]
+    fn the_opposite_direction_at_a_shared_terminus_is_not_this_trip() {
+        // b-a ends at Tondi at 20:36; the a-b trip leaving Tondi at 20:35 is
+        // within tolerance, but it heads to Kadriorg, not Tondi.
+        let leaving = Arrival {
+            time: 1_000_000 - 50_000,
+            scheduled: 1_000_000 - 60_000,
+            low_entry: false,
+            destination: Rc::from("Kadriorg"),
+        };
+        assert!(pair_row([leaving].iter(), "Kadriorg - Tondi", 1_000_000).is_none());
     }
 }

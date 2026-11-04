@@ -507,7 +507,13 @@ async fn get_trip(req: Request, _ctx: RouteContext<()>) -> Result<Response> {
     let rows: Vec<Option<Row>> = stops
         .iter()
         .zip(&timetable)
-        .map(|(stop, &timetable_ms)| {
+        .enumerate()
+        .map(|(index, (stop, &timetable_ms))| {
+            // SIRI lists departures only, so the last stop has no row for this
+            // trip; any row there is the next trip leaving in the other direction.
+            if index + 1 == variant.stops.len() {
+                return None;
+            }
             let arrivals = arrivals_cache.get(&stop.as_ref()?.siri_id)?;
             let by_number = arrivals.arrivals.get(route_type.as_str())?;
             crate::trip::pair_row(
