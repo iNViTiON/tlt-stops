@@ -37,6 +37,9 @@
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
   });
 
+  // "2" < "10" < "T1": digits compare as numbers, so T2 comes before T10.
+  const naturalCompare = new Intl.Collator('en', { numeric: true }).compare;
+
   type Row = { route: string; type: string; slots: (ArrivalEntry | null)[] };
   type Grid = { times: number[]; labels: string[]; rows: Row[] };
 
@@ -60,6 +63,8 @@
         for (const arrival of arrivals) column.set(arrival.time, 0);
       }
     }
+
+    visible.sort((a, b) => naturalCompare(a.type, b.type) || naturalCompare(a.route, b.route));
 
     const times = [...column.keys()].sort((a, b) => a - b);
     times.forEach((time, index) => column.set(time, index));

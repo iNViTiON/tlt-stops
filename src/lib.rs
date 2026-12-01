@@ -214,7 +214,7 @@ async fn get_routes_by_type(_req: Request, ctx: RouteContext<()>) -> Result<Resp
     match routes {
         Some(routes) => {
             let mut routes = routes.keys().collect::<Vec<&String>>();
-            routes.sort_unstable();
+            routes.sort_unstable_by(|a, b| natural_cmp(a, b));
             Response::from_json(&routes)
         }
         None => Response::error("type not found", 404),
@@ -553,4 +553,42 @@ async fn get_trip(req: Request, _ctx: RouteContext<()>) -> Result<Response> {
         phase,
         stops,
     })
+}
+
+/// Orders "2" < "10" < "T1" < "T10": digit runs compare as numbers, everything
+/// else bytewise, so numbered routes come first and T-prefixed trams follow.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut a, mut b) = (a.as_bytes(), b.as_bytes());
+    while let (Some(&x), Some(&y)) = (a.first(), b.first()) {
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let run = |s: &[u8]| s.iter().take_while(|c| c.is_ascii_digit()).count();
+            let (la, lb) = (run(a), run(b));
+            let (na, nb) = (&a[..la], &b[..lb]);
+            let trim = |n: &[u8]| n.iter().skip_while(|&&c| c == b'0').copied().collect::<Vec<u8>>();
+            let (ta, tb) = (trim(na), trim(nb));
+            let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(&tb));
+            if ord.is_ne() {
+                return ord;
+            }
+            (a, b) = (&a[la..], &b[lb..]);
+        } else {
+            if x != y {
+                return x.cmp(&y);
+            }
+            (a, b) = (&a[1..], &b[1..]);
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
+#[cfg(test)]
+mod natural_cmp_tests {
+    use super::natural_cmp;
+
+    #[test]
+    fn orders_numbers_then_t_trams() {
+        let mut v = vec!["T10", "10", "T2", "2", "1", "T1", "100", "5A", "5"];
+        v.sort_unstable_by(|a, b| natural_cmp(a, b));
+        assert_eq!(v, ["1", "2", "5", "5A", "10", "100", "T1", "T2", "T10"]);
+    }
 }
