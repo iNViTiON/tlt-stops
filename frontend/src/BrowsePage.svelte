@@ -46,7 +46,8 @@
 
   async function showReverse() {
     const target = reverseStop;
-    if (!target) return;
+    // Not before the stop list is in: a late one would replace the flipped list.
+    if (!target || !stops.length) return;
     const key = selectionKey;
     const nextStops = await requestStops(selectedType, selectedRoute, target.direction);
     if (!nextStops || key !== selectionKey) return;
@@ -365,7 +366,7 @@
           <button class="favorite-btn" onclick={() => stopData && toggleFavorite(stopData)}>
             {isFavorite(selectedStopId) ? '★' : '☆'} {isFavorite(selectedStopId) ? 'Favorited' : 'Add to Favorites'}
           </button>
-          <button class="reverse-btn" aria-label="Show reverse direction" disabled={!reverseStop} onclick={showReverse}>
+          <button class="reverse-btn" aria-label="Show reverse direction" disabled={!reverseStop || !stops.length} onclick={showReverse}>
             🔄
           </button>
         </div>

@@ -33,7 +33,9 @@
 
   function loadFavorites(): FavoriteStop[] {
     const stored = localStorage.getItem('favoriteStops');
-    return stored ? JSON.parse(stored) : [];
+    const favorites: FavoriteStop[] = stored ? JSON.parse(stored) : [];
+    // Cards are keyed by id, so a stop stored twice must load once.
+    return [...new Map(favorites.map(f => [f.id, f])).values()];
   }
 
   function loadHiddenRoutes(): { [stopId: string]: string[] } {
@@ -195,7 +197,7 @@
   {:else if stops.length === 0}
     <p>No favorite stops yet. Add some from the Browse tab!</p>
   {:else}
-    {#each stops as stop}
+    {#each stops as stop (stop.id)}
       {#if stop}
         <StopCard
           {stop}
