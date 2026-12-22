@@ -47,6 +47,9 @@ pub struct StopData {
     pub id: String,
     pub siri_id: String,
     pub name: Rc<String>,
+    /// Degrees times 100 000, as upstream sends them.
+    pub lat: i32,
+    pub lng: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -126,6 +129,29 @@ pub struct StopArrivals {
 pub struct PostArrivalsResponse {
     #[schema(value_type = Vec<Option<StopArrivals>>)]
     pub stops: Vec<Option<Rc<StopArrivals>>>,
+}
+
+/// The stop to board for the same line going the other way.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[schema(example = json!({"direction": "Viimsi - Viru - Vana-Pääsküla", "stop": "1002"}))]
+pub struct ReverseStop {
+    pub direction: String,
+    pub stop: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LineReverse {
+    pub r#type: String,
+    pub route: String,
+    /// Direction serving the requested stop, `null` if the line does not.
+    pub direction: Option<String>,
+    pub reverse: Option<ReverseStop>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ReverseResponse {
+    /// One entry per requested line, in request order.
+    pub lines: Vec<LineReverse>,
 }
 
 pub struct StopId(pub String);

@@ -1,5 +1,6 @@
 mod caches;
 mod models;
+mod reverse;
 mod services;
 mod str_utils;
 
@@ -27,6 +28,7 @@ use worker::*;
         get_directions_by_route_type_number,
         get_stops_by_route_type_number_direction,
         get_stop_arrivals,
+        get_reverse_stops,
     ),
     components(schemas(
         HealthStatus,
@@ -34,7 +36,10 @@ use worker::*;
         PostArrivalsResponse,
         StopArrivals,
         StopArrival,
-        Arrival
+        Arrival,
+        ReverseResponse,
+        LineReverse,
+        ReverseStop
     ))
 )]
 struct ApiDoc;
@@ -100,6 +105,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             get_stops_by_route_type_number_direction,
         )
         .get_async("/api/arrivals", get_stop_arrivals)
+        .get_async("/api/reverse", get_reverse_stops)
         .run(req, env)
         .await
 }
@@ -416,4 +422,68 @@ async fn get_stop_arrivals(req: Request, _ctx: RouteContext<()>) -> Result<Respo
         .collect::<core::result::Result<Vec<Option<Rc<StopArrivals>>>, ParsingUpstreamError>>()
         .map(|stops| PostArrivalsResponse { stops });
     Response::from_json(&stop_arrivals?)
+}
+
+/// Lines one request may ask about. No stop is served by nearly this many.
+const MAX_REVERSE_LINES: usize = 40;
+
+/// Find the reverse stop of lines serving a stop
+///
+/// For each line, returns the direction serving the stop and the stop with the
+/// same name going the other way
+#[utoipa::path(
+    get,
+    path = "/api/reverse",
+    params(
+        ("stop" = String, Query, description = "Stop ID", example = "1001"),
+        ("lines" = String, Query, description = "Comma-separated `type-route` pairs", example = "bus-1,bus-18"),
+        ("direction" = Option<String>, Query, description = "Direction being viewed, picked from the route data if omitted")
+    ),
+    responses(
+        (status = 200, description = "Direction and reverse stop per line", body = ReverseResponse),
+        (status = 400, description = "Missing parameter or too many lines")
+    ),
+    tag = "Stops"
+)]
+async fn get_reverse_stops(req: Request, _ctx: RouteContext<()>) -> Result<Response> {
+    let url = req.url()?;
+    let query: HashMap<_, _> = url.query_pairs().collect();
+    let param = |name: &str| query.get(name).filter(|value| !value.is_empty());
+    let (Some(stop_id), Some(lines)) = (param("stop"), param("lines")) else {
+        return Response::error("missing stop or lines query parameter", 400);
+    };
+    let lines: Vec<&str> = lines.split(',').collect();
+    if lines.len() > MAX_REVERSE_LINES {
+        return Response::error("too many lines", 400);
+    }
+    let direction = param("direction").map(|value| value.as_ref());
+
+    let service = TransportService::get_service();
+    let route_map = service.get_route_map().await?;
+    let stop_map = service.get_stop_map().await?;
+
+    let lines = lines
+        .into_iter()
+        .map(|line| {
+            let (route_type, route) = line.split_once('-').unwrap_or((line, ""));
+            let located = route_map
+                .get(route_type)
+                .and_then(|routes| routes.get(route))
+                .map(|group| reverse::locate(&group.directions, &stop_map, stop_id, direction))
+                .unwrap_or_default();
+            LineReverse {
+                r#type: route_type.to_string(),
+                route: route.to_string(),
+                direction: located.direction,
+                reverse: located.reverse,
+            }
+        })
+        .collect();
+
+    let mut response = Response::from_json(&ReverseResponse { lines })?;
+    // Route data changes at most a few times a day.
+    response
+        .headers_mut()
+        .set("cache-control", "max-age=3600")?;
+    Ok(response)
 }

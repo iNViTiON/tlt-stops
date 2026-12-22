@@ -135,6 +135,8 @@ mod day_anchor_tests {
                 id: "6601".to_string(),
                 siri_id: "6601".to_string(),
                 name: Rc::new("Test stop".to_string()),
+                lat: 0,
+                lng: 0,
             }),
         );
 
@@ -581,6 +583,8 @@ pub fn extract_stop_data_from_line(
     let mut id = None;
     let mut siri_id = None;
     let mut name = None;
+    let mut lat = 0;
+    let mut lng = 0;
 
     for (col, i) in memchr_iter(b';', line)
         .chain(std::iter::once(line.len()))
@@ -592,6 +596,12 @@ pub fn extract_stop_data_from_line(
             }
             1 => {
                 siri_id = Some(str::from_utf8(&line[start..i]).ok()?);
+            }
+            2 => {
+                lat = parse_coordinate(&line[start..i]);
+            }
+            3 => {
+                lng = parse_coordinate(&line[start..i]);
             }
             5 => {
                 name = Some(str::from_utf8(&line[start..i]).ok()?);
@@ -618,7 +628,22 @@ pub fn extract_stop_data_from_line(
         .map(str::to_string)
         .filter(|s| !s.is_empty())?;
 
-    Some(Rc::new(StopData { id, siri_id, name }))
+    Some(Rc::new(StopData {
+        id,
+        siri_id,
+        name,
+        lat,
+        lng,
+    }))
+}
+
+/// Coordinates only break ties between stops, so a bad one is not worth
+/// dropping the stop for.
+fn parse_coordinate(field: &[u8]) -> i32 {
+    str::from_utf8(field)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 #[allow(clippy::type_complexity)]
