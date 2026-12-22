@@ -4,7 +4,7 @@
   import StopCard from './StopCard.svelte';
   import type { StopArrival, FavoriteStop, RawStopArrival } from './lib/types';
   import { isHiddenRoute, toggleHidden } from './lib/hiddenRoutes';
-  import { lookupLines, type LineReverse } from './lib/reverse';
+  import { lookupLines, type LineRef, type LineReverse } from './lib/reverse';
 
   let types = $state<string[]>([]);
   let routes = $state<string[]>([]);
@@ -58,6 +58,44 @@
     nextUpdateTime = null;
     updateURL();
     await fetchStopData(true);
+  }
+
+  let notice = $state('');
+  $effect(() => {
+    selectionKey; // a message about one selection does not outlive it
+    notice = '';
+  });
+
+  // Same stop, the tapped line. The page stays mounted, so switch in place.
+  async function openLine(line: LineRef) {
+    if (!stops.length || (line.type === selectedType && line.route === selectedRoute)) return;
+    const key = selectionKey;
+    notice = '';
+    try {
+      const [{ direction }] = await lookupLines(selectedStopId, [line]);
+      if (key !== selectionKey) return;
+      if (!direction) {
+        notice = "Can't find this line's route";
+        return;
+      }
+      const base = `${API_BASE}/types/${line.type}/routes`;
+      const [nextRoutes, nextDirections, nextStops] = await Promise.all([
+        getJson<string[]>(base),
+        getJson<string[]>(`${base}/${line.route}/directions`),
+        requestStops(line.type, line.route, direction)
+      ]);
+      if (key !== selectionKey) return;
+      if (!nextRoutes || !nextDirections || !nextStops) throw new Error('line lists failed');
+      routes = nextRoutes;
+      directions = nextDirections;
+      stops = nextStops;
+      selectedType = line.type;
+      selectedRoute = line.route;
+      selectedDirection = direction;
+      updateURL();
+    } catch {
+      if (key === selectionKey) notice = "Couldn't open this line, try again";
+    }
   }
 
   const API_BASE = '/api';
@@ -154,9 +192,13 @@
     }
   }
 
-  async function requestStops(type: string, route: string, direction: string): Promise<Array<[string, string]> | null> {
-    const response = await fetch(`${API_BASE}/types/${type}/routes/${route}/directions/${encodeURIComponent(direction)}/stops`);
+  async function getJson<T>(url: string): Promise<T | null> {
+    const response = await fetch(url);
     return response.ok ? response.json() : null;
+  }
+
+  function requestStops(type: string, route: string, direction: string) {
+    return getJson<Array<[string, string]>>(`${API_BASE}/types/${type}/routes/${route}/directions/${encodeURIComponent(direction)}/stops`);
   }
 
   async function fetchStopsFor(type: string, route: string, direction: string) {
@@ -383,6 +425,8 @@
           selectedRoute={selectedRoute}
           selectedType={selectedType}
           browsing={true}
+          {notice}
+          on:openLine={(e) => openLine(e.detail)}
           on:toggleHidden={(e) => toggleHiddenRoute(selectedStopId, e.detail)}
         />
       </div>

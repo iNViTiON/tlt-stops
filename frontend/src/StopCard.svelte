@@ -144,7 +144,7 @@
       <div class="times-grid">
         {#each grid.rows as row}
           <div class="route-row">
-            <button class="link line" disabled={browsing} onclick={() => openLine(row)}>
+            <button class="link line" onclick={() => openLine(row)}>
               <span class="route-icon">{getIcon(row.type)}</span>
               <span class="route-number">{row.route}</span>
             </button>
