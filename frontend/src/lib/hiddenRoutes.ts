@@ -5,6 +5,8 @@
 // bare route numbers; those still hide every type sharing the number, and are
 // dropped the first time that route is toggled.
 
+import type { StopArrival } from './types';
+
 export function hiddenKey(type: string, route: string): string {
   return `${type}-${route}`;
 }
@@ -15,6 +17,15 @@ function legacyKey(key: string): string {
 
 export function isHiddenRoute(hidden: string[], type: string, route: string): boolean {
   return hidden.includes(hiddenKey(type, route)) || hidden.includes(route);
+}
+
+/** Lines a stop card shows, top to bottom. */
+export function visibleLines(arrivals: StopArrival['arrivals'], hidden: string[]) {
+  return Object.entries(arrivals).flatMap(([type, routes]) =>
+    Object.keys(routes)
+      .filter(route => !isHiddenRoute(hidden, type, route))
+      .map(route => ({ type, route }))
+  );
 }
 
 export function toggleHidden(hidden: string[], key: string): string[] {

@@ -10,6 +10,7 @@
   export let selectedType: string | undefined = undefined;
   export let browsing: boolean = false;
   export let notice: string = '';
+  export let reverseBlocked: boolean = false;
 
   const dispatch = createEventDispatcher();
 
@@ -104,6 +105,8 @@
       <button class="link" disabled={browsing} onclick={() => openLine(grid.rows[0])}>{stop.name}</button>
     </h3>
     {#if !browsing}
+      <!-- aria-disabled rather than disabled, so a tap can still say why. -->
+      <button class="reverse-btn" aria-label="Show reverse direction" aria-disabled={reverseBlocked} onclick={() => dispatch('reverse')}>🔄</button>
       <button class="filter-btn" onclick={() => showFilters = !showFilters}>⚙️</button>
     {/if}
   </div>
@@ -175,11 +178,15 @@
     align-items: center;
   }
 
-  .filter-btn {
+  .filter-btn, .reverse-btn {
     background: none;
     border: none;
     font-size: 1.2rem;
     cursor: pointer;
+  }
+
+  .reverse-btn[aria-disabled="true"] {
+    opacity: 0.4;
   }
 
   /* Looks like the plain text it replaces. */

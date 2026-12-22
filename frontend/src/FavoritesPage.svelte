@@ -2,8 +2,8 @@
   import { onMount } from 'svelte';
   import { currentTime } from './lib/stores';
   import type { StopArrival, FavoriteStop, RawStopArrival } from './lib/types';
-  import { isHiddenRoute, toggleHidden } from './lib/hiddenRoutes';
-  import { browseUrl, lookupLines, type LineRef } from './lib/reverse';
+  import { isHiddenRoute, toggleHidden, visibleLines } from './lib/hiddenRoutes';
+  import { browseUrl, lookupLines, type LineRef, type LineReverse } from './lib/reverse';
   import StopCard from './StopCard.svelte';
 
   let { navigate }: { navigate: (path: string) => void } = $props();
@@ -13,6 +13,7 @@
   let hiddenRoutes = $state(loadHiddenRoutes());
   let nextUpdateTimes = $state<{[stopId: string]: number}>({});
   let notices = $state<{[stopId: string]: string}>({});
+  let answers = $state<{[stopId: string]: LineReverse[] | 'failed'}>({});
 
   const API_BASE = '/api';
 
@@ -156,6 +157,39 @@
     }
   }
 
+  // Runs after arrivals render. Repeats cost nothing, answers are cached.
+  $effect(() => {
+    for (const { id, arrivals } of stops) {
+      const lines = visibleLines(arrivals, hiddenRoutes[id] || []);
+      if (lines.length === 0) continue;
+      lookupLines(id, lines).then(
+        value => { answers[id] = value; },
+        () => { answers[id] = 'failed'; }
+      );
+    }
+  });
+
+  /** Where the card's reverse button leads, or why it leads nowhere. */
+  function reverseTarget(stop: StopArrival): { url: string } | { blocked: string } {
+    const lines = visibleLines(stop.arrivals, hiddenRoutes[stop.id] || []);
+    if (lines.length === 0) return { blocked: "No arrivals shown, so there's no line to reverse" };
+    const known = answers[stop.id];
+    if (known === 'failed') return { blocked: "Couldn't check for a reverse stop" };
+    // Top to bottom: a line still unanswered holds back the ones below it.
+    for (const line of lines) {
+      const answer = known?.find(a => a.type === line.type && a.route === line.route);
+      if (!answer) return { blocked: 'Still looking for a reverse stop' };
+      if (answer.reverse) return { url: browseUrl(line, answer.reverse.direction, answer.reverse.stop) };
+    }
+    return { blocked: "Can't find a matched reverse stop for any line here" };
+  }
+
+  function showReverse(stop: StopArrival) {
+    const target = reverseTarget(stop);
+    if ('url' in target) navigate(target.url);
+    else notify(stop.id, target.blocked);
+  }
+
   function toggleHiddenRoute(stopId: string, key: string) {
     hiddenRoutes[stopId] = toggleHidden(hiddenRoutes[stopId] || [], key);
     localStorage.setItem('hiddenRoutes', JSON.stringify(hiddenRoutes));
@@ -175,6 +209,8 @@
           {stop}
           hiddenRoutes={hiddenRoutes[stop.id] || []}
           notice={notices[stop.id] || ''}
+          reverseBlocked={'blocked' in reverseTarget(stop)}
+          on:reverse={() => showReverse(stop)}
           on:openLine={(e) => openLine(stop.id, e.detail)}
           on:remove={() => removeFavorite(stop.id)}
           on:toggleHidden={(e) => toggleHiddenRoute(stop.id, e.detail)}
