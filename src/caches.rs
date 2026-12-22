@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use worker::send::SendWrapper;
 
 use crate::models::*;
+use crate::timetable::TimetableIndex;
 
 pub static CACHE: OnceLock<SendWrapper<Caches>> = OnceLock::new();
 
@@ -93,6 +94,7 @@ pub struct Caches {
     pub stop_arrival: CacheDataWithKeys<String, StopArrivals>,
     pub stop_map: CacheData<HashMap<String, Rc<StopData>>>,
     pub stops_raw: CacheData<Vec<u8>>,
+    pub timetable: CacheData<TimetableIndex>,
     pub types: CacheData<Vec<String>>,
 }
 impl Caches {
@@ -105,12 +107,14 @@ impl Caches {
         let stop_arrival = CacheDataWithKeys::new(9);
         let stop_map = CacheData::new(60 * 60 * 3);
         let stops_raw = CacheData::new(60 * 60 * 3);
+        let timetable = CacheData::new(60 * 60 * 3);
         let types = CacheData::new(60 * 60 * 24);
         Self {
             routes_raw,
             stop_arrival,
             stop_map,
             stops_raw,
+            timetable,
             types,
         }
     }

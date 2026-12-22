@@ -1,6 +1,7 @@
 use crate::Caches;
 use crate::models::*;
 use crate::str_utils::*;
+use crate::timetable::TimetableIndex;
 
 use futures::TryStreamExt;
 use std::collections::{HashMap, HashSet};
@@ -10,6 +11,10 @@ use std::string::FromUtf8Error;
 use std::sync::OnceLock;
 use worker::ByteStream;
 use worker::send::SendWrapper;
+
+/// SIRI answers with only its header line — no error — when a request names
+/// more than this many stops, so every call is split into chunks of this size.
+const SIRI_MAX_STOPS: usize = 15;
 
 pub static SERVICE: OnceLock<SendWrapper<TransportService>> = OnceLock::new();
 
@@ -79,10 +84,10 @@ impl TransportService {
         res.stream()
     }
 
-    async fn get_stops_arrivals(&self, stop_siri_ids: &str) -> worker::Result<String> {
+    async fn get_stops_arrivals(&self, stop_siri_ids: &[String]) -> worker::Result<String> {
         let uri = format!(
             "https://transport.tallinn.ee/siri-stop-departures.php?stopid={}",
-            stop_siri_ids
+            stop_siri_ids.join(",")
         );
         let req_init = worker::RequestInit {
             method: worker::Method::Get,
@@ -97,29 +102,94 @@ impl TransportService {
         res.text().await
     }
 
+    /// Fetches and caches arrivals for any number of SIRI stop ids: duplicates
+    /// are dropped, the rest goes upstream in chunks of `SIRI_MAX_STOPS` run
+    /// concurrently. A stop SIRI has no departures for is simply absent from
+    /// the response, so it is cached as empty — otherwise it would be fetched
+    /// again on every poll.
     pub async fn update_stops_arrival_cache(
         &self,
-        stop_siri_ids: &str,
+        stop_siri_ids: &[String],
     ) -> core::result::Result<(), ParsingUpstreamError> {
-        if stop_siri_ids.is_empty() {
+        let mut seen = HashSet::with_capacity(stop_siri_ids.len());
+        let ids: Vec<String> = stop_siri_ids
+            .iter()
+            .filter(|id| !id.is_empty() && seen.insert(id.as_str()))
+            .cloned()
+            .collect();
+        if ids.is_empty() {
             return Ok(());
         }
-        let arrivals_raw = self.get_stops_arrivals(stop_siri_ids).await?;
-        let arrivals_bytes = arrivals_raw.as_bytes();
+        let chunks: Vec<&[String]> = ids.chunks(SIRI_MAX_STOPS).collect();
+        let responses =
+            futures::future::join_all(chunks.iter().map(|chunk| self.get_stops_arrivals(chunk)))
+                .await;
         let stop_map = self.get_stop_map().await?;
         let cache = Caches::get_cache();
         let stop_arrival_cache = &cache.stop_arrival;
         // One clock read and one timezone lookup for the whole batch.
         let anchor = DayAnchor::now();
-        let stop_arrivals = split_arrival_by_stops(arrivals_bytes).flat_map(|stop_arrival_raw| {
-            self::extract_arrival_stop_data_from_line(stop_arrival_raw, &stop_map, anchor)
-        });
-        for stop_arrival in stop_arrivals {
-            let stop_arrival = stop_arrival?;
-            let stop_arrival = Rc::new(stop_arrival);
-            stop_arrival_cache.set(stop_arrival.id.clone(), stop_arrival).ok();
+        for (chunk, response) in chunks.iter().zip(responses) {
+            let arrivals_raw = response?;
+            let mut returned = HashSet::new();
+            let stop_arrivals = split_arrival_by_stops(arrivals_raw.as_bytes()).flat_map(
+                |stop_arrival_raw| {
+                    self::extract_arrival_stop_data_from_line(stop_arrival_raw, &stop_map, anchor)
+                },
+            );
+            for stop_arrival in stop_arrivals {
+                let stop_arrival = Rc::new(stop_arrival?);
+                returned.insert(stop_arrival.id.clone());
+                stop_arrival_cache.set(stop_arrival.id.clone(), stop_arrival).ok();
+            }
+            for id in chunk.iter().filter(|id| !returned.contains(*id)) {
+                let empty = StopArrivals {
+                    id: id.clone(),
+                    name: TransportService::get_stop_name_by_id(id, &stop_map)
+                        .map(|name| name.to_string())
+                        .unwrap_or_default(),
+                    arrivals: HashMap::new(),
+                };
+                stop_arrival_cache.set(id.clone(), Rc::new(empty)).ok();
+            }
         }
         Ok(())
+    }
+
+    /// Raw `routes.txt`, shared with the route map parser through the same
+    /// cache entry.
+    async fn get_routes_raw(&self) -> worker::Result<Rc<Vec<u8>>> {
+        let cache = Caches::get_cache();
+        if let Some(raw) = cache.routes_raw.get() {
+            return Ok(raw);
+        }
+        let req_init = worker::RequestInit {
+            method: worker::Method::Get,
+            cf: worker::CfProperties {
+                cache_ttl: Some(3600),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let req = worker::Request::new_with_init(
+            "https://transport.tallinn.ee/data/routes.txt",
+            &req_init,
+        )?;
+        let mut res = worker::Fetch::Request(req).send().await?;
+        let raw = Rc::new(res.bytes().await?);
+        cache.routes_raw.set(Rc::clone(&raw)).ok();
+        Ok(raw)
+    }
+
+    /// Route variants plus their timetables, indexed once per cache lifetime.
+    pub async fn get_timetable(&self) -> worker::Result<Rc<TimetableIndex>> {
+        let cache = Caches::get_cache();
+        if let Some(index) = cache.timetable.get() {
+            return Ok(index);
+        }
+        let index = Rc::new(TimetableIndex::build(self.get_routes_raw().await?));
+        cache.timetable.set(Rc::clone(&index)).ok();
+        Ok(index)
     }
 
     pub async fn get_types(&self) -> Result<HashSet<String>, ParsingUpstreamError> {

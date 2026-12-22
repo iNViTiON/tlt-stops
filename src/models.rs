@@ -56,13 +56,21 @@ pub struct StopData {
 #[schema(example = json!(["1001", "Stop Name"]))]
 pub struct StopResponse(pub String, pub String);
 
-/// Departure instant as Unix epoch milliseconds, UTC.
+/// One departure at a stop, as reported by the SIRI feed.
 ///
-/// An integer rather than ISO8601: it sorts as-is, needs no parsing on the
-/// client, and drops a heap allocation per arrival on the worker.
-pub enum Arrival {
-    RegularEntry(i64),
-    LowEntry(i64),
+/// `time` and `scheduled` are Unix epoch milliseconds, UTC — integers rather
+/// than ISO8601: they sort as-is, need no parsing on the client, and drop a
+/// heap allocation per arrival on the worker.
+///
+/// `time == scheduled` means the feed has no prediction for this departure
+/// and is echoing the timetable (verified: not-yet-departed trips read
+/// exactly 0 s off at every stop, running trips never do).
+pub struct Arrival {
+    pub time: i64,
+    pub scheduled: i64,
+    pub low_entry: bool,
+    /// Final stop name as SIRI spells it (e.g. `Kadriorg`). Not serialized.
+    pub destination: Rc<str>,
 }
 
 impl Serialize for Arrival {
@@ -71,34 +79,38 @@ impl Serialize for Arrival {
         S: Serializer,
     {
         let mut map = serializer.serialize_map(None)?;
-        match self {
-            Arrival::RegularEntry(time) => {
-                map.serialize_entry("time", time)?;
-            }
-            Arrival::LowEntry(time) => {
-                map.serialize_entry("time", time)?;
-                map.serialize_entry("isLowEntry", &true)?;
-            }
+        map.serialize_entry("time", &self.time)?;
+        map.serialize_entry("scheduled", &self.scheduled)?;
+        if self.low_entry {
+            map.serialize_entry("isLowEntry", &true)?;
         }
         map.end()
     }
 }
 
 // Serialize is hand-written above, so the schema is too — a derive would
-// document the enum shape instead of the emitted object.
+// document the struct fields instead of the emitted object.
 impl utoipa::PartialSchema for Arrival {
     fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
         use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, SchemaFormat, Type};
+        let epoch_ms = |description: &'static str| {
+            ObjectBuilder::new()
+                .schema_type(Type::Integer)
+                .format(Some(SchemaFormat::KnownFormat(KnownFormat::Int64)))
+                .description(Some(description))
+                .examples([serde_json::json!(1786000000000i64)])
+        };
         ObjectBuilder::new()
             .property(
                 "time",
-                ObjectBuilder::new()
-                    .schema_type(Type::Integer)
-                    .format(Some(SchemaFormat::KnownFormat(KnownFormat::Int64)))
-                    .description(Some("Departure time as Unix epoch milliseconds (UTC)"))
-                    .examples([serde_json::json!(1786000000000i64)]),
+                epoch_ms("Expected departure as Unix epoch milliseconds (UTC)"),
             )
             .required("time")
+            .property(
+                "scheduled",
+                epoch_ms("Timetable departure as Unix epoch milliseconds (UTC)"),
+            )
+            .required("scheduled")
             .property(
                 "isLowEntry",
                 ObjectBuilder::new()

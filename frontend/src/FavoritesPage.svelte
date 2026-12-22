@@ -4,9 +4,9 @@
   import type { StopArrival, FavoriteStop, RawStopArrival } from './lib/types';
   import { isHiddenRoute, toggleHidden, visibleLines } from './lib/hiddenRoutes';
   import { browseUrl, lookupLines, type LineRef, type LineReverse } from './lib/reverse';
+  import { calculateNextUpdateDelay } from './lib/polling';
+  import { go } from './lib/nav';
   import StopCard from './StopCard.svelte';
-
-  let { navigate }: { navigate: (path: string) => void } = $props();
 
   let stops = $state<StopArrival[]>([]);
   let loading = $state(false);
@@ -16,14 +16,6 @@
   let answers = $state<{[stopId: string]: LineReverse[] | 'failed'}>({});
 
   const API_BASE = '/api';
-
-  function calculateNextUpdateDelay(firstArrivalMinutes: number): number {
-    if (firstArrivalMinutes > 10) return 60_000;
-    if (firstArrivalMinutes >= 5) return 30_000;
-    if (firstArrivalMinutes >= 3) return 15_000;
-    if (firstArrivalMinutes >= 2) return 10_000;
-    return 5_000;
-  }
 
   function getFirstArrivalTime(stop: StopArrival, stopId: string): number {
     const hidden = hiddenRoutes[stopId] || [];
@@ -150,7 +142,7 @@
       const [answer] = await lookupLines(stopId, [line]);
       // The rider may have left this page while we were asking.
       if (window.location.pathname !== '/') return;
-      if (answer.direction) navigate(browseUrl(line, answer.direction, stopId));
+      if (answer.direction) go(browseUrl(line, answer.direction, stopId));
       else notify(stopId, "Can't find this line's route");
     } catch {
       notify(stopId, "Couldn't open this line, try again");
@@ -186,7 +178,7 @@
 
   function showReverse(stop: StopArrival) {
     const target = reverseTarget(stop);
-    if ('url' in target) navigate(target.url);
+    if ('url' in target) go(target.url);
     else notify(stop.id, target.blocked);
   }
 

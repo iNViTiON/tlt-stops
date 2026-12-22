@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { calculateNextUpdateDelay } from './lib/polling';
   import StopCard from './StopCard.svelte';
   import type { StopArrival, FavoriteStop, RawStopArrival } from './lib/types';
   import { isHiddenRoute, toggleHidden } from './lib/hiddenRoutes';
@@ -59,14 +60,6 @@
   }
 
   const API_BASE = '/api';
-
-  function calculateNextUpdateDelay(firstArrivalMinutes: number): number {
-    if (firstArrivalMinutes > 10) return 60_000;
-    if (firstArrivalMinutes >= 5) return 30_000;
-    if (firstArrivalMinutes >= 3) return 15_000;
-    if (firstArrivalMinutes >= 2) return 10_000;
-    return 5_000;
-  }
 
   function getFirstArrivalTime(stop: StopArrival, stopId: string): number | null {
     const hidden = hiddenRoutes[stopId] || [];

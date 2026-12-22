@@ -19,13 +19,21 @@ export function isHiddenRoute(hidden: string[], type: string, route: string): bo
   return hidden.includes(hiddenKey(type, route)) || hidden.includes(route);
 }
 
+// "2" < "10" < "T1": digits compare as numbers, so T2 comes before T10.
+const naturalCompare = new Intl.Collator('en', { numeric: true }).compare;
+
+/** The order of rows on a stop card. */
+export function compareLines(a: { type: string; route: string }, b: { type: string; route: string }): number {
+  return naturalCompare(a.type, b.type) || naturalCompare(a.route, b.route);
+}
+
 /** Lines a stop card shows, top to bottom. */
 export function visibleLines(arrivals: StopArrival['arrivals'], hidden: string[]) {
   return Object.entries(arrivals).flatMap(([type, routes]) =>
     Object.keys(routes)
       .filter(route => !isHiddenRoute(hidden, type, route))
       .map(route => ({ type, route }))
-  );
+  ).sort(compareLines);
 }
 
 export function toggleHidden(hidden: string[], key: string): string[] {
