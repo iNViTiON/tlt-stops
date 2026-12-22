@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import type { ArrivalEntry, StopArrival } from './lib/types';
-  import { hiddenKey, isHiddenRoute } from './lib/hiddenRoutes';
+  import { compareLines, hiddenKey, isHiddenRoute } from './lib/hiddenRoutes';
   import { currentTime } from './lib/stores';
   import { getIcon } from './lib/icons';
   import { go } from './lib/nav';
@@ -11,6 +11,8 @@
   export let selectedRoute: string | undefined = undefined;
   export let selectedType: string | undefined = undefined;
   export let browsing: boolean = false;
+  export let notice: string = '';
+  export let reverseBlocked: boolean = false;
 
   const dispatch = createEventDispatcher();
 
@@ -22,6 +24,10 @@
     if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     go(href);
+  }
+
+  function openLine(row: Row | undefined) {
+    if (row) dispatch('openLine', { type: row.type, route: row.route });
   }
 
   function tripHref(route: string, type: string, arrival: ArrivalEntry): string {
@@ -36,9 +42,6 @@
   const timeFormat = new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
   });
-
-  // "2" < "10" < "T1": digits compare as numbers, so T2 comes before T10.
-  const naturalCompare = new Intl.Collator('en', { numeric: true }).compare;
 
   type Row = { route: string; type: string; slots: (ArrivalEntry | null)[] };
   type Grid = { times: number[]; labels: string[]; rows: Row[] };
@@ -64,7 +67,7 @@
       }
     }
 
-    visible.sort((a, b) => naturalCompare(a.type, b.type) || naturalCompare(a.route, b.route));
+    visible.sort(compareLines);
 
     const times = [...column.keys()].sort((a, b) => a - b);
     times.forEach((time, index) => column.set(time, index));
@@ -101,12 +104,19 @@
 
 <div class="stop-card">
   <div class="stop-header">
-    <h3>{stop.name}</h3>
+    <h3>
+      <button class="link" disabled={browsing} onclick={() => openLine(grid.rows[0])}>{stop.name}</button>
+    </h3>
     {#if !browsing}
-      <button class="remove-btn" onclick={() => dispatch('remove')}>✕</button>
+      <!-- aria-disabled rather than disabled, so a tap can still say why. -->
+      <button class="reverse-btn" aria-label="Show reverse direction" aria-disabled={reverseBlocked} onclick={() => dispatch('reverse')}>🔄</button>
       <button class="filter-btn" onclick={() => showFilters = !showFilters}>⚙️</button>
     {/if}
   </div>
+
+  {#if notice}
+    <p class="notice" role="status">{notice}</p>
+  {/if}
 
   {#if showFilters && !browsing}
     <div class="filters">
@@ -123,6 +133,7 @@
           </label>
         {/each}
       {/each}
+      <button class="remove-btn" onclick={() => dispatch('remove')}>✕ Remove from favorites</button>
     </div>
   {/if}
 
@@ -133,8 +144,10 @@
       <div class="times-grid">
         {#each grid.rows as row}
           <div class="route-row">
-            <span class="route-icon">{getIcon(row.type)}</span>
-            <span class="route-number">{row.route}</span>
+            <button class="link line" disabled={browsing} onclick={() => openLine(row)}>
+              <span class="route-icon">{getIcon(row.type)}</span>
+              <span class="route-number">{row.route}</span>
+            </button>
             {#each row.slots as arrival, column}
               {#if arrival}
                 {@const href = tripHref(row.route, row.type, arrival)}
@@ -169,11 +182,47 @@
     align-items: center;
   }
 
-  .remove-btn, .filter-btn {
+  .filter-btn, .reverse-btn {
     background: none;
     border: none;
     font-size: 1.2rem;
     cursor: pointer;
+  }
+
+  .reverse-btn[aria-disabled="true"] {
+    opacity: 0.4;
+  }
+
+  /* Looks like the plain text it replaces. */
+  .link {
+    all: unset;
+    cursor: pointer;
+  }
+
+  .link:disabled {
+    cursor: default;
+  }
+
+  .link:focus-visible {
+    outline: 2px solid var(--accent-color);
+  }
+
+  .line {
+    display: flex;
+    align-items: center;
+  }
+
+  .remove-btn {
+    padding: 0.5rem 1rem;
+    cursor: pointer;
+  }
+
+  .notice {
+    margin: 0.5rem 0 0;
+    padding: 0.5rem;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    font-size: 0.9rem;
   }
 
   .filters {
