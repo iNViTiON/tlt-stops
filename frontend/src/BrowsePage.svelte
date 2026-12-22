@@ -3,6 +3,7 @@
   import StopCard from './StopCard.svelte';
   import type { StopArrival, FavoriteStop, RawStopArrival } from './lib/types';
   import { isHiddenRoute, toggleHidden } from './lib/hiddenRoutes';
+  import { lookupLines, type LineReverse } from './lib/reverse';
 
   let types = $state<string[]>([]);
   let routes = $state<string[]>([]);
@@ -19,6 +20,43 @@
   let hiddenRoutes = $state(loadHiddenRoutes());
   let favorites = $state<FavoriteStop[]>(loadFavorites());
   let nextUpdateTime = $state<number | null>(null);
+
+  // The reverse stop of the selection named by `key`.
+  let answer = $state<{ key: string; value: LineReverse | 'failed' } | null>(null);
+  const selectionKey = $derived(
+    selectedType && selectedRoute && selectedDirection && selectedStopId
+      ? JSON.stringify([selectedType, selectedRoute, selectedDirection, selectedStopId])
+      : ''
+  );
+  // undefined while the lookup for the current selection is still running.
+  const lookup = $derived(answer?.key === selectionKey ? answer.value : undefined);
+  const reverseStop = $derived(lookup && lookup !== 'failed' ? lookup.reverse : null);
+
+  $effect(() => {
+    const key = selectionKey;
+    stopData; // a failed lookup is retried on the next refresh
+    if (!key) return;
+    const line = { type: selectedType, route: selectedRoute };
+    lookupLines(selectedStopId, [line], selectedDirection).then(
+      ([value]) => { if (key === selectionKey) answer = { key, value }; },
+      () => { if (key === selectionKey) answer = { key, value: 'failed' }; }
+    );
+  });
+
+  async function showReverse() {
+    const target = reverseStop;
+    if (!target) return;
+    const key = selectionKey;
+    const nextStops = await requestStops(selectedType, selectedRoute, target.direction);
+    if (!nextStops || key !== selectionKey) return;
+    stops = nextStops;
+    selectedDirection = target.direction;
+    selectedStopId = target.stop;
+    stopData = null;
+    nextUpdateTime = null;
+    updateURL();
+    await fetchStopData(true);
+  }
 
   const API_BASE = '/api';
 
@@ -122,21 +160,26 @@
     }
   }
 
-  async function fetchStopsFor(type: string, route: string, direction: string) {
+  async function requestStops(type: string, route: string, direction: string): Promise<Array<[string, string]> | null> {
     const response = await fetch(`${API_BASE}/types/${type}/routes/${route}/directions/${encodeURIComponent(direction)}/stops`);
-    if (response.ok) {
-      stops = await response.json();
-    }
+    return response.ok ? response.json() : null;
+  }
+
+  async function fetchStopsFor(type: string, route: string, direction: string) {
+    stops = (await requestStops(type, route, direction)) ?? stops;
   }
 
   async function fetchStopData(showLoading: boolean = true) {
-    if (!selectedStopId) return;
-    console.log('selectedStopId:', selectedStopId);
+    const stopId = selectedStopId;
+    if (!stopId) return;
+    console.log('selectedStopId:', stopId);
     if (showLoading) loading = true;
     try {
-      const response = await fetch(`${API_BASE}/arrivals?stops=${selectedStopId}`);
+      const response = await fetch(`${API_BASE}/arrivals?stops=${stopId}`);
+      if (stopId !== selectedStopId) return;
       if (response.ok) {
         const data: { stops: (RawStopArrival | null)[] } = await response.json();
+        if (stopId !== selectedStopId) return;
         console.log('API response data:', data);
         const rawStop = data.stops[0];
         if (rawStop && rawStop.arrivals) {
@@ -168,7 +211,11 @@
       stopData = null;
     }
     if (showLoading) loading = false;
-  }  function updateURL() {
+  }
+
+  function updateURL() {
+    // A slow restore must not rewrite the address after the rider has left.
+    if (!window.location.pathname.startsWith('/browse')) return;
     const params = new URLSearchParams();
     if (selectedType) params.set('type', selectedType);
     if (selectedRoute) params.set('route', selectedRoute);
@@ -321,9 +368,21 @@
       <p>Loading arrivals...</p>
     {:else if stopData}
       <div class="result">
-        <button class="favorite-btn" onclick={() => stopData && toggleFavorite(stopData)}>
-          {isFavorite(selectedStopId) ? '★' : '☆'} {isFavorite(selectedStopId) ? 'Favorited' : 'Add to Favorites'}
-        </button>
+        <div class="actions">
+          <button class="favorite-btn" onclick={() => stopData && toggleFavorite(stopData)}>
+            {isFavorite(selectedStopId) ? '★' : '☆'} {isFavorite(selectedStopId) ? 'Favorited' : 'Add to Favorites'}
+          </button>
+          <button class="reverse-btn" aria-label="Show reverse direction" disabled={!reverseStop} onclick={showReverse}>
+            🔄
+          </button>
+        </div>
+        {#if lookup && !reverseStop}
+          <p class="reverse-note">
+            {lookup === 'failed'
+              ? "Couldn't check for a reverse stop."
+              : "Can't find a matched reverse stop for this line"}
+          </p>
+        {/if}
         <StopCard 
           stop={stopData} 
           hiddenRoutes={hiddenRoutes[selectedStopId] || []}
@@ -359,9 +418,24 @@
     margin-top: 2rem;
   }
 
-  .favorite-btn {
+  .actions {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 1rem;
+  }
+
+  .favorite-btn, .reverse-btn {
     padding: 0.5rem 1rem;
     font-size: 1rem;
-    margin-bottom: 1rem;
+  }
+
+  .reverse-btn:disabled {
+    opacity: 0.4;
+  }
+
+  .reverse-note {
+    margin: 0 0 1rem;
+    text-align: right;
+    font-size: 0.9rem;
   }
 </style>

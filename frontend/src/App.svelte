@@ -8,7 +8,7 @@
 
   function navigate(path: string) {
     history.pushState({}, '', path);
-    currentRoute = path;
+    currentRoute = window.location.pathname;
   }
 
   window.addEventListener('popstate', () => {
@@ -25,7 +25,7 @@
 
 <div id="app">
   {#if currentRoute === '/'}
-    <FavoritesPage />
+    <FavoritesPage {navigate} />
   {:else if currentRoute.startsWith('/browse')}
     <BrowsePage />
   {/if}

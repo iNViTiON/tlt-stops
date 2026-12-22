@@ -3,12 +3,16 @@
   import { currentTime } from './lib/stores';
   import type { StopArrival, FavoriteStop, RawStopArrival } from './lib/types';
   import { isHiddenRoute, toggleHidden } from './lib/hiddenRoutes';
+  import { browseUrl, lookupLines, type LineRef } from './lib/reverse';
   import StopCard from './StopCard.svelte';
+
+  let { navigate }: { navigate: (path: string) => void } = $props();
 
   let stops = $state<StopArrival[]>([]);
   let loading = $state(false);
   let hiddenRoutes = $state(loadHiddenRoutes());
   let nextUpdateTimes = $state<{[stopId: string]: number}>({});
+  let notices = $state<{[stopId: string]: string}>({});
 
   const API_BASE = '/api';
 
@@ -133,6 +137,25 @@
     }
   }
 
+  function notify(stopId: string, text: string) {
+    notices[stopId] = text;
+    setTimeout(() => {
+      if (notices[stopId] === text) notices[stopId] = '';
+    }, 3000);
+  }
+
+  async function openLine(stopId: string, line: LineRef) {
+    try {
+      const [answer] = await lookupLines(stopId, [line]);
+      // The rider may have left this page while we were asking.
+      if (window.location.pathname !== '/') return;
+      if (answer.direction) navigate(browseUrl(line, answer.direction, stopId));
+      else notify(stopId, "Can't find this line's route");
+    } catch {
+      notify(stopId, "Couldn't open this line, try again");
+    }
+  }
+
   function toggleHiddenRoute(stopId: string, key: string) {
     hiddenRoutes[stopId] = toggleHidden(hiddenRoutes[stopId] || [], key);
     localStorage.setItem('hiddenRoutes', JSON.stringify(hiddenRoutes));
@@ -151,6 +174,8 @@
         <StopCard
           {stop}
           hiddenRoutes={hiddenRoutes[stop.id] || []}
+          notice={notices[stop.id] || ''}
+          on:openLine={(e) => openLine(stop.id, e.detail)}
           on:remove={() => removeFavorite(stop.id)}
           on:toggleHidden={(e) => toggleHiddenRoute(stop.id, e.detail)}
         />

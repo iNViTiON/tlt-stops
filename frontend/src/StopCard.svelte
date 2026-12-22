@@ -9,6 +9,7 @@
   export let selectedRoute: string | undefined = undefined;
   export let selectedType: string | undefined = undefined;
   export let browsing: boolean = false;
+  export let notice: string = '';
 
   const dispatch = createEventDispatcher();
 
@@ -16,6 +17,10 @@
 
   function toggleRoute(type: string, route: string) {
     dispatch('toggleHidden', hiddenKey(type, route));
+  }
+
+  function openLine(row: Row | undefined) {
+    if (row) dispatch('openLine', { type: row.type, route: row.route });
   }
 
   function getIcon(type: string): string {
@@ -95,12 +100,17 @@
 
 <div class="stop-card">
   <div class="stop-header">
-    <h3>{stop.name}</h3>
+    <h3>
+      <button class="link" disabled={browsing} onclick={() => openLine(grid.rows[0])}>{stop.name}</button>
+    </h3>
     {#if !browsing}
-      <button class="remove-btn" onclick={() => dispatch('remove')}>✕</button>
       <button class="filter-btn" onclick={() => showFilters = !showFilters}>⚙️</button>
     {/if}
   </div>
+
+  {#if notice}
+    <p class="notice" role="status">{notice}</p>
+  {/if}
 
   {#if showFilters && !browsing}
     <div class="filters">
@@ -117,6 +127,7 @@
           </label>
         {/each}
       {/each}
+      <button class="remove-btn" onclick={() => dispatch('remove')}>✕ Remove from favorites</button>
     </div>
   {/if}
 
@@ -127,8 +138,10 @@
       <div class="times-grid">
         {#each grid.rows as row}
           <div class="route-row">
-            <span class="route-icon">{getIcon(row.type)}</span>
-            <span class="route-number">{row.route}</span>
+            <button class="link line" disabled={browsing} onclick={() => openLine(row)}>
+              <span class="route-icon">{getIcon(row.type)}</span>
+              <span class="route-number">{row.route}</span>
+            </button>
             {#each row.slots as arrival, column}
               <span class="time-cell">
                 {#if arrival}
@@ -162,11 +175,43 @@
     align-items: center;
   }
 
-  .remove-btn, .filter-btn {
+  .filter-btn {
     background: none;
     border: none;
     font-size: 1.2rem;
     cursor: pointer;
+  }
+
+  /* Looks like the plain text it replaces. */
+  .link {
+    all: unset;
+    cursor: pointer;
+  }
+
+  .link:disabled {
+    cursor: default;
+  }
+
+  .link:focus-visible {
+    outline: 2px solid var(--accent-color);
+  }
+
+  .line {
+    display: flex;
+    align-items: center;
+  }
+
+  .remove-btn {
+    padding: 0.5rem 1rem;
+    cursor: pointer;
+  }
+
+  .notice {
+    margin: 0.5rem 0 0;
+    padding: 0.5rem;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    font-size: 0.9rem;
   }
 
   .filters {
